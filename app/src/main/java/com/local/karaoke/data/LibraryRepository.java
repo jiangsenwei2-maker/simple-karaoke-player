@@ -153,12 +153,18 @@ public final class LibraryRepository {
         main.post(this::notifyScanStarted);
 
         final String treeStr = Prefs.getTreeUri(app);
+        final String legacyPath = Prefs.getLegacyPath(app);
         scanExec.execute(() -> {
             List<Song> result = new ArrayList<>();
             Map<String, List<Uri>> imageMap = new HashMap<>();
             List<Uri> rootImgs = new ArrayList<>();
             try {
-                if (treeStr != null) {
+                if (legacyPath != null) {
+                    synchronized (durationLock) {
+                        loadDurationCache();
+                    }
+                    walkLegacy(new File(legacyPath), result, imageMap, rootImgs, 0);
+                } else if (treeStr != null) {
                     Uri tree = Uri.parse(treeStr);
                     synchronized (durationLock) {
                         loadDurationCache();
@@ -199,6 +205,10 @@ public final class LibraryRepository {
     public void renameSong(Song song, String newArtist, String newTitle, RenameCallback callback) {
         lyricExec.execute(() -> {
             String newBase = newArtist + "-" + newTitle;
+            if (Prefs.getLegacyPath(app) != null) {
+                renameLegacy(song, newArtist, newTitle, newBase, callback);
+                return;
+            }
             String oldFileName = song.fileName;
             Uri newUri = null;
             try {
@@ -260,6 +270,63 @@ public final class LibraryRepository {
                 Log.w(TAG, "refresh lyric after rename failed", t);
             }
         });
+    }
+
+    // ------------------------------------------------------------------ 传统路径重命名
+
+    private void renameLegacy(Song song, String newArtist, String newTitle,
+                              String newBase, RenameCallback callback) {
+        try {
+            File old = new File(song.docId);
+            File dir = old.getParentFile();
+            if (dir == null) {
+                main.post(() -> callback.onResult(false, "重命名失败，请检查文件权限"));
+                return;
+            }
+            File target = new File(dir, newBase + ".mp3");
+            if (target.exists()) {
+                main.post(() -> callback.onResult(false, "同名文件已存在"));
+                return;
+            }
+            if (!old.renameTo(target)) {
+                main.post(() -> callback.onResult(false, "重命名失败，请检查文件权限"));
+                return;
+            }
+            if (song.lrcUri != null && "file".equals(song.lrcUri.getScheme())) {
+                File oldLrc = new File(song.lrcUri.getPath());
+                File newLrc = new File(dir, newBase + ".lrc");
+                if (oldLrc.renameTo(newLrc)) song.lrcUri = Uri.fromFile(newLrc);
+            }
+            String oldFileName = song.fileName;
+            String oldKey = durationKey(song.docId, oldFileName);
+            song.docId = target.getAbsolutePath();
+            song.fileName = target.getName();
+            song.uri = Uri.fromFile(target);
+            synchronized (durationLock) {
+                durationCache.remove(oldKey);
+                if (song.durationMs > 0) {
+                    durationCache.put(durationKey(song.docId, song.fileName), song.durationMs);
+                }
+                saveDurationCache();
+            }
+            song.artist = newArtist;
+            song.title = newTitle;
+            song.updatePinyin();
+
+            main.post(() -> {
+                notifySongsChanged();
+                callback.onResult(true, null);
+            });
+
+            try {
+                lyricAttempted.remove(song.docId);
+                fetchAndSave(song, true);
+            } catch (Throwable t) {
+                Log.w(TAG, "refresh lyric after legacy rename failed", t);
+            }
+        } catch (Throwable t) {
+            main.post(() -> callback.onResult(false, "重命名失败：" + t.getMessage()));
+        }
     }
 
     // ------------------------------------------------------------------ 扫描实现
@@ -385,8 +452,101 @@ public final class LibraryRepository {
         return song;
     }
 
-    private long extractDuration(Uri uri) {
-        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
+    // ------------------------------------------------------------------ 传统路径扫描（安卓 7.1 及以下）
+
+    private void walkLegacy(File dir, List<Song> out, Map<String, List<Uri>> imageMap,
+                            List<Uri> rootImgs, int depth) {
+        if (dir == null || depth > 20) return;
+        File[] files = dir.listFiles();
+        if (files == null) return;
+
+        Map<String, File> lrcs = new HashMap<>();
+        List<File> mp3s = new ArrayList<>();
+        List<Uri> images = new ArrayList<>();
+        for (File f : files) {
+            if (f == null) continue;
+            String name = f.getName();
+            if (name.startsWith(".")) continue;
+            if (f.isDirectory()) continue;
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".mp3")) {
+                mp3s.add(f);
+            } else if (lower.endsWith(".lrc")) {
+                lrcs.put(lower, f);
+            } else if (lower.endsWith(".jpg") || lower.endsWith(".jpeg")
+                    || lower.endsWith(".png") || lower.endsWith(".webp")) {
+                images.add(Uri.fromFile(f));
+            }
+        }
+
+        String dirId = dir.getAbsolutePath();
+        imageMap.put(dirId, images);
+        if (depth == 0) rootImgs.addAll(images);
+
+        for (File f : mp3s) out.add(buildSongLegacy(dir, f, lrcs));
+        for (File f : files) {
+            if (f != null && f.isDirectory() && !f.getName().startsWith(".")) {
+                walkLegacy(f, out, imageMap, rootImgs, depth + 1);
+            }
+        }
+    }
+
+    private Song buildSongLegacy(File dir, File file, Map<String, File> lrcs) {
+        String entryName = file.getName();
+        String base = entryName.substring(0, entryName.length() - 4);
+        int dash = base.indexOf('-');
+        String artist;
+        String title;
+        if (dash > 0) {
+            artist = base.substring(0, dash).trim();
+            title = base.substring(dash + 1).trim();
+        } else if (dash == 0) {
+            artist = "未知歌手";
+            title = base.substring(1).trim();
+        } else {
+            artist = "未知歌手";
+            title = base.trim();
+        }
+        if (artist.isEmpty()) artist = "未知歌手";
+        if (title.isEmpty()) title = base;
+
+        Song song = new Song();
+        song.docId = file.getAbsolutePath();
+        song.fileName = entryName;
+        song.uri = Uri.fromFile(file);
+        song.dirId = dir.getAbsolutePath();
+        song.dirUri = Uri.fromFile(dir);
+        song.artist = artist;
+        song.title = title;
+
+        String lrcName = (base + ".lrc").toLowerCase(Locale.ROOT);
+        File lrc = lrcs.get(lrcName);
+        if (lrc != null) {
+            song.hasLrc = true;
+            song.lrcUri = Uri.fromFile(lrc);
+        }
+
+        String key = durationKey(song.docId, entryName);
+        Long cached;
+        synchronized (durationLock) {
+            cached = durationCache.get(key);
+        }
+        if (cached != null && cached > 0) {
+            song.durationMs = cached;
+        } else {
+            song.durationMs = extractDuration(song.uri);
+            if (song.durationMs > 0) {
+                synchronized (durationLock) {
+                    durationCache.put(key, song.durationMs);
+                }
+            }
+        }
+
+        song.updatePinyin();
+        return song;
+    }
+
+    private long extractDuration(Uri uri) {        MediaMetadataRetriever retriever = new MediaMetadataRetriever();
         try {
             retriever.setDataSource(app, uri);
             String value = retriever.extractMetadata(
@@ -503,6 +663,20 @@ public final class LibraryRepository {
 
     private Saved saveLrc(Song song, String content) {
         String name = lrcFileName(song);
+        if (Prefs.getLegacyPath(app) != null) {
+            try {
+                File dir = (song.dirUri != null && "file".equals(song.dirUri.getScheme()))
+                        ? new File(song.dirUri.getPath())
+                        : new File(Prefs.getLegacyPath(app));
+                File file = new File(dir, name);
+                try (FileOutputStream out = new FileOutputStream(file)) {
+                    out.write(content.getBytes(StandardCharsets.UTF_8));
+                }
+                return new Saved(Uri.fromFile(file), null);
+            } catch (Throwable t) {
+                Log.w(TAG, "save lrc legacy failed", t);
+            }
+        }
         if (song.dirUri != null) {
             try {
                 Uri doc = DocumentsContract.createDocument(
@@ -540,6 +714,13 @@ public final class LibraryRepository {
 
     private boolean writeUri(Uri uri, String content) {
         try {
+            if (uri != null && "file".equals(uri.getScheme())) {
+                try (FileOutputStream out = new FileOutputStream(uri.getPath())) {
+                    out.write(content.getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                }
+                return true;
+            }
             OutputStream out;
             try {
                 out = resolver.openOutputStream(uri, "wt");

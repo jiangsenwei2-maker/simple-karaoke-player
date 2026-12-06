@@ -2,6 +2,7 @@ package com.local.karaoke.ui;
 
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.Editable;
 import android.text.TextWatcher;
@@ -96,16 +97,16 @@ public class MainActivity extends AppCompatActivity implements LibraryRepository
                 startActivity(new Intent(this, SettingsActivity.class)));
 
         findViewById(R.id.btn_refresh).setOnClickListener(v -> {
-            if (Prefs.getTreeUri(this) == null) {
-                folderLauncher.launch(null);
+            if (!Prefs.hasFolder(this)) {
+                openFolderPicker();
             } else {
                 repo.scan();
             }
         });
 
         btnChooseFolder.setOnClickListener(v -> {
-            if (Prefs.getTreeUri(this) == null) {
-                folderLauncher.launch(null);
+            if (!Prefs.hasFolder(this)) {
+                openFolderPicker();
             } else {
                 repo.scan();
             }
@@ -127,7 +128,7 @@ public class MainActivity extends AppCompatActivity implements LibraryRepository
             }
         });
 
-        if (Prefs.getTreeUri(this) != null && !repo.hasScanned() && !repo.isScanning()) {
+        if (Prefs.hasFolder(this) && !repo.hasScanned() && !repo.isScanning()) {
             repo.scan();
         }
         if (!query.isEmpty()) {
@@ -180,7 +181,7 @@ public class MainActivity extends AppCompatActivity implements LibraryRepository
     // ------------------------------------------------------------------ 渲染
 
     private void render() {
-        boolean hasFolder = Prefs.getTreeUri(this) != null;
+        boolean hasFolder = Prefs.hasFolder(this);
         boolean scanning = repo.isScanning();
         List<Song> all = repo.getSongs();
 
@@ -218,7 +219,7 @@ public class MainActivity extends AppCompatActivity implements LibraryRepository
             statusText.setText(R.string.scanning);
             return;
         }
-        if (Prefs.getTreeUri(this) == null) {
+        if (!Prefs.hasFolder(this)) {
             statusText.setText(R.string.not_set);
             return;
         }
@@ -309,8 +310,20 @@ public class MainActivity extends AppCompatActivity implements LibraryRepository
 
     // ------------------------------------------------------------------ 交互
 
-    private void applyFolder(Uri uri) {
+    /** 安卓 7.1 及以下系统文件选择器容易崩溃，改用自带浏览器；新系统仍走 SAF。 */
+    private void openFolderPicker() {
+        if (Build.VERSION.SDK_INT <= Build.VERSION_CODES.N_MR1) {
+            startActivity(new Intent(this, FolderPickerActivity.class));
+            return;
+        }
         try {
+            folderLauncher.launch(null);
+        } catch (Throwable t) {
+            startActivity(new Intent(this, FolderPickerActivity.class));
+        }
+    }
+
+    private void applyFolder(Uri uri) {        try {
             getContentResolver().takePersistableUriPermission(
                     uri,
                     Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
