@@ -85,16 +85,22 @@ public final class MultipartParser {
         return saved;
     }
 
-    static boolean copyUntilBoundary(InputStream in, OutputStream out, String boundary)
+    static boolean copyUntilBoundary(InputStream in, OutputStream rawOut, String boundary)
             throws IOException {
         byte[] delim = ("\r\n--" + boundary).getBytes(StandardCharsets.ISO_8859_1);
+        OutputStream out = rawOut == null ? null
+                : new java.io.BufferedOutputStream(rawOut, 64 * 1024);
         int state = 0;
         int b;
+        boolean found = false;
         // 外层已是 BufferedInputStream，逐字节读取不会丢边界后的数据
         while ((b = in.read()) != -1) {
             if (b == (delim[state] & 0xFF)) {
                 state++;
-                if (state == delim.length) return true;
+                if (state == delim.length) {
+                    found = true;
+                    break;
+                }
             } else {
                 if (state > 0) {
                     if (out != null) out.write(delim, 0, state);
@@ -109,8 +115,9 @@ public final class MultipartParser {
                 }
             }
         }
-        if (state > 0 && out != null) out.write(delim, 0, state);
-        return false;
+        if (!found && state > 0 && out != null) out.write(delim, 0, state);
+        if (out != null) out.flush();
+        return found;
     }
 
     static String readAsciiLine(InputStream in) throws IOException {

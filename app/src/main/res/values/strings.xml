@@ -21,7 +21,7 @@
     <string name="usage_title">使用说明</string>
     <string name="usage_text">1. 伴奏命名：歌手-歌曲名.mp3\n2. 歌词命名：歌手-歌曲名.lrc，与伴奏同目录\n3. 背景图：目录内的 jpg / png 自动轮播（5 秒一张）\n4. 缺少歌词时 APP 会自动联网匹配并保存到歌曲同目录\n5. 点击歌曲播放，长按歌曲可重命名或搜索歌词\n6. 播放页点右上角「歌词」可手动搜索切换歌词版本\n7. 设置页可开启「网页传歌」：同一 Wi-Fi 下浏览器打开显示的地址即可上传歌曲</string>
     <string name="about_title">关于</string>
-    <string name="about_text">简易 K 歌播放器 V1.6\n纯本地伴奏 + 自动联网匹配 LRC 歌词\n支持手动搜索切换歌词版本\n网页传歌：逐首上传 + 实时进度条，无需装软件\n适配安卓 7.1 点歌机（内置文件夹浏览，不调用系统选择器）\n适配安卓平板 / 点歌机 / 手机，横竖屏自动旋转</string>
+    <string name="about_text">简易 K 歌播放器 V1.7\n纯本地伴奏 + 自动联网匹配 LRC 歌词\n支持手动搜索切换歌词版本\n网页传歌：逐首上传 + 实时进度 + 扫码打开\n适配安卓 7.1 点歌机（内置文件夹浏览，不调用系统选择器）\n适配安卓平板 / 点歌机 / 手机，横竖屏自动旋转</string>
     <string name="lyrics_ready">歌词已就绪</string>
     <string name="lyrics_pending">歌词待匹配</string>
     <string name="no_lyrics">♪ 暂无歌词</string>
@@ -69,6 +69,7 @@
     <string name="http_need_folder">请先选择曲库文件夹</string>
     <string name="http_start_failed">传歌服务启动失败</string>
     <string name="http_address_copied">地址已复制</string>
+    <string name="http_qr_desc">上传地址二维码，手机扫码即可打开</string>
     <string name="http_channel">网页传歌服务</string>
     <string name="http_notification_title">网页传歌已开启</string>
 

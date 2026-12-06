@@ -135,6 +135,18 @@
                     android:visibility="gone"
                     tools:text="http://192.168.1.10:8080" />
 
+                <ImageView
+                    android:id="@+id/http_qr"
+                    android:layout_width="170dp"
+                    android:layout_height="170dp"
+                    android:layout_gravity="center_horizontal"
+                    android:layout_marginTop="14dp"
+                    android:background="#FFFFFF"
+                    android:contentDescription="@string/http_qr_desc"
+                    android:padding="8dp"
+                    android:visibility="gone"
+                    tools:src="@android:drawable/ic_menu_gallery" />
+
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/btn_http_toggle"
                     android:layout_width="wrap_content"

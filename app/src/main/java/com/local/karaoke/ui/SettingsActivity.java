@@ -13,11 +13,13 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.view.View;
+import android.widget.ImageView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import androidx.activity.result.ActivityResultLauncher;
 import androidx.activity.result.contract.ActivityResultContracts;
+import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
 
@@ -32,7 +34,9 @@ public class SettingsActivity extends AppCompatActivity {
     private TextView dirPath;
     private TextView httpStatus;
     private TextView httpAddress;
+    private ImageView httpQr;
     private MaterialButton btnHttpToggle;
+    private String lastQrAddress;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Runnable httpPoller = new Runnable() {
@@ -56,6 +60,7 @@ public class SettingsActivity extends AppCompatActivity {
         dirPath = findViewById(R.id.dir_path);
         httpStatus = findViewById(R.id.http_status);
         httpAddress = findViewById(R.id.http_address);
+        httpQr = findViewById(R.id.http_qr);
         btnHttpToggle = findViewById(R.id.btn_http_toggle);
 
         findViewById(R.id.btn_back).setOnClickListener(v -> finish());
@@ -124,16 +129,50 @@ public class SettingsActivity extends AppCompatActivity {
             httpStatus.setText(Prefs.hasFolder(this)
                     ? R.string.http_off : R.string.http_need_folder);
             httpAddress.setVisibility(View.GONE);
+            httpQr.setVisibility(View.GONE);
+            lastQrAddress = null;
             return;
         }
         if (address == null) {
             httpStatus.setText(R.string.http_no_wifi);
             httpAddress.setVisibility(View.GONE);
+            httpQr.setVisibility(View.GONE);
+            lastQrAddress = null;
         } else {
             httpStatus.setText(R.string.http_on);
             httpAddress.setText(address);
             httpAddress.setVisibility(View.VISIBLE);
+            updateQr(address);
         }
+    }
+
+    private void updateQr(final String address) {
+        if (address.equals(lastQrAddress) && httpQr.getVisibility() == View.VISIBLE) return;
+        lastQrAddress = address;
+        android.graphics.Bitmap bitmap = QrUtils.encode(address, 480);
+        if (bitmap == null) {
+            httpQr.setVisibility(View.GONE);
+            return;
+        }
+        httpQr.setImageBitmap(bitmap);
+        httpQr.setVisibility(View.VISIBLE);
+        httpQr.setOnClickListener(v -> showQrDialog(address));
+    }
+
+    private void showQrDialog(String address) {
+        android.graphics.Bitmap bitmap = QrUtils.encode(address, 900);
+        if (bitmap == null) return;
+        ImageView image = new ImageView(this);
+        int pad = (int) (20 * getResources().getDisplayMetrics().density);
+        image.setPadding(pad, pad, pad, pad);
+        image.setBackgroundColor(0xFFFFFFFF);
+        image.setImageBitmap(bitmap);
+        image.setAdjustViewBounds(true);
+        new AlertDialog.Builder(this)
+                .setTitle(address)
+                .setView(image)
+                .setPositiveButton(android.R.string.ok, null)
+                .show();
     }
 
     private void copyAddress() {
