@@ -93,6 +93,8 @@ public final class LibraryRepository {
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService scanExec = Executors.newSingleThreadExecutor();
     private final ExecutorService lyricExec = Executors.newSingleThreadExecutor();
+    /** 手动搜索/切换歌词专用，避免被自动补歌词任务排队阻塞。 */
+    private final ExecutorService manualExec = Executors.newCachedThreadPool();
     private final CopyOnWriteArrayList<Listener> listeners = new CopyOnWriteArrayList<>();
 
     private final Object durationLock = new Object();
@@ -829,8 +831,17 @@ public final class LibraryRepository {
 
     private void collectLrclibCandidates(String artist, String title, List<LyricCandidate> out) {
         try {
-            String body = httpGet("https://lrclib.net/api/search?artist_name=" + encode(artist)
-                    + "&track_name=" + encode(title));
+            String url;
+            if (artist.trim().isEmpty() || title.trim().isEmpty()) {
+                // 只给了一个关键词时用全文检索，避免 artist_name 为空查不到
+                String q = (artist + " " + title).trim();
+                if (q.isEmpty()) return;
+                url = "https://lrclib.net/api/search?q=" + encode(q);
+            } else {
+                url = "https://lrclib.net/api/search?artist_name=" + encode(artist)
+                        + "&track_name=" + encode(title);
+            }
+            String body = httpGet(url);
             if (body == null) return;
             JSONArray array = new JSONArray(body);
             for (int i = 0; i < array.length(); i++) {
@@ -852,6 +863,7 @@ public final class LibraryRepository {
     }
 
     private void collectLrcCxCandidates(String artist, String title, List<LyricCandidate> out) {
+        if (artist.trim().isEmpty() || title.trim().isEmpty()) return;
         try {
             String body = httpGet("https://api.lrc.cx/lyrics?artist=" + encode(artist)
                     + "&title=" + encode(title));
@@ -1057,14 +1069,32 @@ public final class LibraryRepository {
 
     // ------------------------------------------------------------------ 手动搜索 / 切换歌词
 
-    /** 手动搜索候选歌词（异步，回调在主线程）。 */
+    /** 手动搜索候选歌词（异步，回调在主线程）。三个源并行，避免慢源拖死。 */
     public void searchLyrics(final String artist, final String title,
                              final SearchCallback callback) {
-        lyricExec.execute(() -> {
+        manualExec.execute(() -> {
+            final List<LyricCandidate> lrclib = Collections.synchronizedList(new ArrayList<>());
+            final List<LyricCandidate> netease = Collections.synchronizedList(new ArrayList<>());
+            final List<LyricCandidate> lrcCx = Collections.synchronizedList(new ArrayList<>());
+            java.util.concurrent.CountDownLatch latch =
+                    new java.util.concurrent.CountDownLatch(3);
+            manualExec.execute(() -> {
+                try { collectLrclibCandidates(artist, title, lrclib); } catch (Throwable ignored) {}
+                finally { latch.countDown(); }
+            });
+            manualExec.execute(() -> {
+                try { collectNeteaseCandidates(artist, title, netease); } catch (Throwable ignored) {}
+                finally { latch.countDown(); }
+            });
+            manualExec.execute(() -> {
+                try { collectLrcCxCandidates(artist, title, lrcCx); } catch (Throwable ignored) {}
+                finally { latch.countDown(); }
+            });
+            try { latch.await(14, java.util.concurrent.TimeUnit.SECONDS); } catch (Throwable ignored) {}
             final List<LyricCandidate> list = new ArrayList<>();
-            try { collectLrclibCandidates(artist, title, list); } catch (Throwable ignored) {}
-            try { collectNeteaseCandidates(artist, title, list); } catch (Throwable ignored) {}
-            try { collectLrcCxCandidates(artist, title, list); } catch (Throwable ignored) {}
+            list.addAll(lrclib);
+            list.addAll(netease);
+            list.addAll(lrcCx);
             // 去重（同歌手同歌名同来源）
             List<LyricCandidate> dedup = new ArrayList<>();
             for (LyricCandidate c : list) {
@@ -1084,7 +1114,7 @@ public final class LibraryRepository {
 
     /** 取候选的完整歌词内容（用于预览 / 应用），异步回调在主线程。 */
     public void loadCandidateLyric(final LyricCandidate c, final LyricLoadCallback callback) {
-        lyricExec.execute(() -> {
+        manualExec.execute(() -> {
             String lrc = c.lrc;
             if (!LrcParser.looksLikeLrc(lrc) && c.neteaseId > 0) {
                 lrc = fetchNeteaseLyricById(c.neteaseId);
@@ -1098,7 +1128,7 @@ public final class LibraryRepository {
     /** 把选中的候选歌词应用到歌曲（覆盖保存），异步回调在主线程。 */
     public void applyLyric(final Song song, final LyricCandidate candidate,
                            final RenameCallback callback) {
-        lyricExec.execute(() -> {
+        manualExec.execute(() -> {
             try {
                 String lrc = candidate.lrc;
                 if (!LrcParser.looksLikeLrc(lrc) && candidate.neteaseId > 0) {

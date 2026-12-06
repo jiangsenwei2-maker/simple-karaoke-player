@@ -41,6 +41,7 @@ public class LyricSearchActivity extends AppCompatActivity {
     private TextView textStatus;
     private LyricCandidateAdapter adapter;
     private AlertDialog progressDialog;
+    private int searchSeq;
 
     @Override
     protected void onCreate(@Nullable Bundle savedInstanceState) {
@@ -64,8 +65,8 @@ public class LyricSearchActivity extends AppCompatActivity {
         adapter = new LyricCandidateAdapter(this::onPickCandidate);
         list.setAdapter(adapter);
 
-        String initial = (artist == null ? "" : artist) + " " + (title == null ? "" : title);
-        initial = initial.trim();
+        String initial = (cleanKeyword(artist) + " " + cleanKeyword(title)).trim();
+        initial = initial.replaceAll("\\s+", " ").trim();
         editQuery.setText(initial);
         editQuery.setSelection(editQuery.getText().length());
         editQuery.setOnEditorActionListener((v, actionId, event) -> {
@@ -94,6 +95,14 @@ public class LyricSearchActivity extends AppCompatActivity {
         return null;
     }
 
+    /** 去掉扩展名、括号备注（伴奏/1 等），让默认搜索词更干净。 */
+    private static String cleanKeyword(String s) {
+        if (s == null) return "";
+        String t = s.replaceAll("(?i)\\.(mp3|flac|m4a|wav|ape|ogg|aac)$", "");
+        t = t.replaceAll("[\\(（\\[【][^\\)）\\]】]*[\\)）\\]】]", " ");
+        return t.trim();
+    }
+
     /** 把用户输入拆成 歌手 / 歌名。 */
     private String[] splitQuery(String q) {
         if (q == null) return new String[]{"", ""};
@@ -116,10 +125,12 @@ public class LyricSearchActivity extends AppCompatActivity {
             return;
         }
         String[] parts = splitQuery(q);
+        final int seq = ++searchSeq;
         textStatus.setText(R.string.lyric_search_loading);
         textStatus.setVisibility(View.VISIBLE);
         adapter.setData(new ArrayList<>());
         repo.searchLyrics(parts[0], parts[1], candidates -> {
+            if (seq != searchSeq || isFinishing()) return;
             textStatus.setVisibility(candidates.isEmpty() ? View.VISIBLE : View.GONE);
             textStatus.setText(candidates.isEmpty()
                     ? R.string.lyric_search_empty : R.string.lyric_search_idle);
